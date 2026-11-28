@@ -1,150 +1,188 @@
 # Centralized Medicine Authentication System
 
-This repository implements a **three‑phase platform** for generating, distributing,
-and verifying secure batch serials and QR codes used by licensed medicine
-manufacturers, pharmacies and hospitals.  The goal is to allow products to be
-scanned and authenticated in real time against a central authority.
+Verify that a medicine pack is genuine by scanning its QR code against a central authority.
+Counterfeit and copied codes are detected, expired medicine is flagged, and every scan is logged.
 
-The system comprises:
+> **Status:** the backend has been redesigned (FastAPI + SQLAlchemy + Alembic, PostgreSQL or SQLite).
+> The frontend redesign is in progress, so the current `frontend/` does not work with the new API yet.
+> Detailed progress is tracked in [`backend/PROGRESS.md`](backend/PROGRESS.md).
 
-1. **Management side** – a small Python/Tkinter application used by manufacturers
-to create batches, compute HMAC hashes, and generate QR codes.  Serial/hash
-data are stored locally and replicated to the backend database.
-2. **Backend service** – a FastAPI application that provides QR verification,
-database lookup, and optional command‑line pipelines.  It can run standalone or
-as part of a hosted web deployment.
-3. **Frontend client** – a React + Vite web app that can capture/scan codes
-client‑side and call the backend API.
+## How it works
 
-All components use lightweight SQLite databases; files generated at runtime are
-ignored by Git via `.gitignore`.
-
----
-
-## 💡 Key Features
-
-- HMAC‑based serial hashing for tamper‑resistant verification
-- QR code generation and image output for distribution
-- Central lookup API with real‑time response
-- Optional/local pipeline for offline decoding (`pyzbar`) and JSON audit logs
-- Simple, modular Python code easily repurposed or tested
-
----
-
-## 📦 Repository Structure
-
-```
-Technology_Driven_Detection_and_Prevention_of_Medicine_Adulteration/
-├─ back_end/              # FastAPI app, pipelines, database lookups
-├─ managment_side/        # Tkinter GUI, serial/QR logic, local DB
-├─ frontend/              # React/Vite web user interface
-├─ .gitignore             # excludes venv, generated files, databases
-├─ README.md              # (this file)
+```mermaid
+flowchart LR
+    M["Manufacturer<br/>(admin)"] -- "POST /api/v1/batches<br/>X-API-Key" --> API
+    API -- "ZIP of QR codes" --> M
+    M -- "prints QR on packs" --> P["Medicine pack"]
+    U["Patient / pharmacist"] -- "scans QR" --> F["Frontend"]
+    F -- "POST /api/v1/verify" --> API["FastAPI backend"]
+    API <--> DB[("PostgreSQL / SQLite")]
 ```
 
----
+1. A manufacturer creates a batch through the API. For every pack the server generates a unique serial and signs it with HMAC-SHA256. That signature is what the QR code carries.
+2. The server returns a ZIP with one QR image per pack and a `manifest.csv`.
+3. Anyone can scan a QR code. The app sends the code to `/api/v1/verify`, which looks it up and returns one of four results:
 
-## ⚙️ Setup & Requirements
+| Status | Meaning |
+|---|---|
+| `genuine` | Known code, not expired, normal scan pattern |
+| `expired` | Known code, but the batch has expired |
+| `suspicious` | Scanned from 3 or more different networks, or 10 or more times. A copied QR code on fake packs looks like this |
+| `unknown` | Code not in the database. Likely counterfeit |
 
-1. **Clone repository**
-   ```powershell
-   git clone https://github.com/luv-k/centralized-medicine-authentication-system.git
-   cd Technology_Driven_Detection_and_Prevention_of_Medicine_Adulteration
-   ```
+Every scan is recorded (scan count, first scan time, a keyed hash of the IP, never the raw IP).
 
-2. **Python environment**
-   ```powershell
-   python -m venv .venv
-   .venv\Scripts\Activate.ps1   # Windows
-   # or: source .venv/bin/activate  # macOS/Linux
-   pip install Pillow pyzbar qrcode
-   ```
-   > `pyzbar` is only required if you use the backend pipeline. Remove it if
-   > scanning is always done in the browser.  
-   > You can also maintain a `requirements.txt` for reproducibility.
+## Repository layout
 
-3. **Frontend dependencies**
-   ```powershell
-   cd frontend
-   npm install
-   ```
-
----
-
-## 🚀 Running the System
-
-### 1. Management UI
-
-```powershell
-cd managment_side
-python app.py
+```
+backend/     FastAPI service: the only component that touches the database
+frontend/    React + Vite verification app (redesign pending)
+legacy/      Original code, kept for reference until it is deleted
+docs/        Notes
+.github/     CI workflow
 ```
 
-Complete the form to generate batches, then press “Create QR” to produce PNG
-images and populate both the local and central serial databases.
+## Run the backend
 
-### 2. Backend Service
+Requires Python 3.10 or newer.
 
-```powershell
-cd back_end
-uvicorn app:app --reload --host 0.0.0.0 --port 8000
-``` 
-This exposes HTTP endpoints for verification.  See `app.py` for route details.
-
-Alternatively, run the pipeline CLI to decode an image and output JSON:
-
-```powershell
-python piplines.py --input path/to/qr.png
+```bash
+cd backend
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env               # Windows: copy .env.example .env
 ```
 
-### 3. Frontend Client
+Open `.env` and set real secrets (generate each one with `python -c "import secrets; print(secrets.token_hex(32))"`):
 
-```powershell
-cd frontend
-npm run dev -- --host
+| Setting | Purpose |
+|---|---|
+| `HMAC_SECRET` | Signs serials and hashes IP addresses |
+| `ADMIN_API_KEY` | Protects the batch endpoints |
+| `DATABASE_URL` | SQLite by default; PostgreSQL URL for production |
+| `CORS_ORIGINS` | Comma-separated frontend origins |
+| `BEHIND_PROXY` | `true` only behind a reverse proxy you control |
+
+Create the tables and start the server:
+
+```bash
+alembic upgrade head
+uvicorn app.main:app --reload
 ```
-Point your browser to the printed address and use the interface to upload or
-scan codes.  The decoded value is sent to the backend for verification.
 
+Interactive API docs: http://localhost:8000/docs
 
----
+### PostgreSQL instead of SQLite
 
-## 🗃 Data & Storage
+```bash
+docker compose up -d db            # from the repository root
+# in backend/.env:
+# DATABASE_URL=postgresql+psycopg://medauth:medauth@localhost:5432/medauth
+alembic upgrade head
+```
 
-- **Serial hash DBs**
-  - `managment_side/database_serials_hashing/serials_hashes.db` (local)
-  - `back_end/database/serials_hashes.db` (central)
-- **Product info DB**: `back_end/database/info_db/info.db`
-- **Generated QR images**: `managment_side/generated_qrs/`
-- **Verification outputs**: `back_end/output_json/`
+### Import the original 100 records (optional)
 
-> All of the above are ignored by Git; do not commit them.
+Place the old `serials_hashes.db` and `info.db` in `backend/legacy_data/`, then:
 
----
+```bash
+python -m scripts.import_legacy --dry-run
+python -m scripts.import_legacy
+```
 
-## 🔐 Security Considerations
+## API
 
-- The HMAC secret used in `generate_batch` must remain confidential.  Anyone
-  with the secret can forge valid hashes.
-- Use TLS and authentication when exposing the backend API in production.
-- Periodically rotate secrets and revoke stale database entries as needed.
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/health` | none | Liveness check |
+| POST | `/api/v1/verify` | none, rate limited (30/min per IP) | Verify a scanned code |
+| POST | `/api/v1/batches` | `X-API-Key` header | Create a batch, download its QR codes as a ZIP |
+| GET | `/api/v1/batches/{id}/qrcodes` | `X-API-Key` header | Re-download a batch's QR codes |
 
----
+Verify a code:
 
-## 🛠 Development & Testing
+```bash
+curl -X POST http://localhost:8000/api/v1/verify \
+  -H "Content-Type: application/json" \
+  -d '{"hash_key": "<64-character hash from the QR code>"}'
+```
 
-- Reuse functions in `services_mang/` and `back_end/services/` for scripting.
-- Add tests to exercise generation → scan → lookup paths, using the `pipline.py` Script for headless validation.
-- Extend `back_end/app.py` with new API routes as project requirements evolve.
+```json
+{
+  "valid": true,
+  "status": "genuine",
+  "message": "This medicine is genuine.",
+  "product": {
+    "serial": "bf47b77a-0248-4906-b156-4ebd6ffeca41",
+    "batch_no": "1",
+    "manufactured_on": "2025-11-05",
+    "expires_on": "2027-11-06",
+    "colour": "Titanium-Red",
+    "manufacturer_name": "XYZ-Inc.",
+    "manufacturer_license_no": "PL2046/0060"
+  },
+  "scan_count": 1,
+  "first_scanned_at": "2026-11-28T08:15:01Z"
+}
+```
 
----
+Create a batch (1 to 5000 packs):
 
-## 📄 Contribution & License
+```bash
+curl -X POST http://localhost:8000/api/v1/batches \
+  -H "X-API-Key: <your ADMIN_API_KEY>" \
+  -H "Content-Type: application/json" \
+  -o batch.zip \
+  -d '{
+    "manufacturer_name": "XYZ-Inc.",
+    "manufacturer_license_no": "PL2046/0060",
+    "batch_no": "2",
+    "manufactured_on": "2026-11-01",
+    "expires_on": "2028-11-01",
+    "colour": "Titanium-Red",
+    "quantity": 500
+  }'
+```
 
-Contributions welcome via pull request.  Follow standard GitHub workflow and
-keep changes scoped to one logical feature or fix.  This project is licensed
-under the terms of the [LICENSE](LICENSE) file.
+The whole batch is saved in one transaction. If anything fails, nothing is saved.
 
----
+## Database
 
-*Generated and maintained by the project team.*
+```
+manufacturers -> batches -> products -> scan_logs
+```
+
+`products.hash` is unique and indexed, so a verification is a single lookup.
+After changing `app/models.py`, create a migration with
+`alembic revision --autogenerate -m "describe the change"` and apply it with `alembic upgrade head`.
+
+## Tests and CI
+
+```bash
+cd backend
+python -m pytest
+```
+
+GitHub Actions (`.github/workflows/backend-ci.yml`) runs the tests on Python 3.10 and 3.12 for every push and pull request,
+and checks that the migrations apply (and roll back) on a real PostgreSQL server.
+
+## Security notes
+
+- Secrets live only in `backend/.env`, which is git-ignored.
+- Admin endpoints use a constant-time key comparison. In production the app refuses admin requests while `ADMIN_API_KEY` is still the default.
+- Raw IP addresses are never stored.
+- The rate limiter keeps its counters in memory, which is correct for a single server process. Running several workers would need a shared store such as Redis.
+- The generated QR ZIP is not kept on the server. Treat it as sensitive: anyone holding the hashes could print copies of the codes.
+
+## Roadmap
+
+- [x] Backend redesign: one database, versioned API, suspicious-scan detection, batch generation
+- [x] Tests and CI
+- [ ] Frontend redesign (verification app)
+- [ ] Web admin page to replace the old Tkinter batch generator
+- [ ] Deployment guide
+
+## License
+
+See [LICENSE](LICENSE).
