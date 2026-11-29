@@ -229,7 +229,6 @@ on a real PostgreSQL server. A separate workflow runs lint, type-check, tests an
 - The QR ZIP is not kept on the server. Treat it as sensitive: anyone holding the codes could print copies of them.
 - A single shared admin key is a stopgap. Real accounts with roles are on the roadmap.
 
-## Roadmap
 
 - [x] Backend: one PostgreSQL database, versioned API, copy detection, batch generation, 47 tests, CI
 - [x] Mobile verification app with camera scanner, photo upload and typed codes
