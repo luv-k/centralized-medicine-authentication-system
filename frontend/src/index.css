@@ -1,69 +1,46 @@
-*{
-  margin:0;
-  padding:0;
-  box-sizing:border-box;
+@import "tailwindcss";
+
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", sans-serif;
+
+  /* Brand (from the old app's blue) */
+  --color-brand-50: #eef4fb;
+  --color-brand-600: #2a5298;
+  --color-brand-700: #1e3c72;
+
+  /* Result colours. Text on a -50 background uses the -700/-800 shade (AA contrast). */
+  --color-ok-50: #f0fdf4;
+  --color-ok-600: #16a34a;
+  --color-ok-700: #15803d;
+  --color-ok-800: #166534;
+
+  --color-warn-50: #fffbeb;
+  --color-warn-600: #d97706;
+  --color-warn-800: #92400e;
+
+  --color-caution-50: #fff7ed;
+  --color-caution-600: #ea580c;
+  --color-caution-700: #c2410c;
+  --color-caution-800: #9a3412;
+
+  --color-danger-50: #fef2f2;
+  --color-danger-600: #dc2626;
+  --color-danger-700: #b91c1c;
+  --color-danger-800: #991b1b;
 }
 
-body{
-  font-family: Arial, Helvetica, sans-serif;
-  background: linear-gradient(135deg,#1e3c72,#2a5298);
-}
-
-.app-container{
-  min-height:100vh;
-  display:flex;
-  justify-content:center;
-  align-items:center;
-}
-
-.card{
-  width:92%;
-  max-width:500px;
-  background:white;
-  padding:30px 20px;
-  border-radius:16px;
-  text-align:center;
-  box-shadow:0 8px 30px rgba(0,0,0,0.25);
-}
-
-input{
-  width:100%;
-  padding:14px;
-  margin-top:20px;
-  border-radius:8px;
-  border:1px solid #ccc;
-}
-
-button{
-  width:100%;
-  padding:14px;
-  margin-top:14px;
-  background:#2a5298;
-  color:white;
-  border:none;
-  border-radius:10px;
-  font-size:16px;
-}
-
-.back-btn{
-  background:#444;
-}
-
-.error-text{
-  color:red;
-  margin-top:20px;
-}
-
-#reader{
-  width:100%;
-  max-width:320px;
-  margin:25px auto;
-  background:black;
-  border-radius:14px;
-  overflow:hidden;
-}
-
-#reader video{
-  width:100%;
-  border-radius:14px;
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-brand-600);
+    outline-offset: 2px;
+  }
 }
