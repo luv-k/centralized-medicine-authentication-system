@@ -3,7 +3,7 @@
 Verify that a medicine pack is genuine by scanning its QR code against a central authority.
 Counterfeit and copied codes are detected, expired medicine is flagged, and every scan is logged.
 
-> **Status:** the backend has been redesigned (FastAPI + SQLAlchemy + Alembic, PostgreSQL or SQLite).
+> **Status:** the backend has been redesigned (FastAPI + SQLAlchemy + Alembic on PostgreSQL).
 > The frontend redesign is in progress, so the current `frontend/` does not work with the new API yet.
 > Detailed progress is tracked in [`backend/PROGRESS.md`](backend/PROGRESS.md).
 
@@ -16,7 +16,7 @@ flowchart LR
     M -- "prints QR on packs" --> P["Medicine pack"]
     U["Patient / pharmacist"] -- "scans QR" --> F["Frontend"]
     F -- "POST /api/v1/verify" --> API["FastAPI backend"]
-    API <--> DB[("PostgreSQL / SQLite")]
+    API <--> DB[("PostgreSQL")]
 ```
 
 1. A manufacturer creates a batch through the API. For every pack the server generates a unique serial and signs it with HMAC-SHA256. That signature is what the QR code carries.
@@ -58,13 +58,29 @@ Open `.env` and set real secrets (generate each one with `python -c "import secr
 
 | Setting | Purpose |
 |---|---|
+| `DATABASE_URL` | PostgreSQL connection string (default matches `docker-compose.yml`) |
 | `HMAC_SECRET` | Signs serials and hashes IP addresses |
 | `ADMIN_API_KEY` | Protects the batch endpoints |
-| `DATABASE_URL` | SQLite by default; PostgreSQL URL for production |
 | `CORS_ORIGINS` | Comma-separated frontend origins |
 | `BEHIND_PROXY` | `true` only behind a reverse proxy you control |
 
-Create the tables and start the server:
+### Start PostgreSQL
+
+Pick one:
+
+```bash
+# Option A: Docker (from the repository root). Matches the default DATABASE_URL.
+docker compose up -d db
+```
+
+- **Option B: a hosted database** such as Neon or Supabase (free tiers, nothing to install). Copy the connection string into `DATABASE_URL`, changing its start to `postgresql+psycopg://`.
+- **Option C: PostgreSQL installed on your machine.** Create the user and database, then set `DATABASE_URL` to match:
+  ```sql
+  CREATE USER medauth WITH PASSWORD 'medauth';
+  CREATE DATABASE medauth OWNER medauth;
+  ```
+
+### Create the tables and start the server
 
 ```bash
 alembic upgrade head
@@ -72,15 +88,6 @@ uvicorn app.main:app --reload
 ```
 
 Interactive API docs: http://localhost:8000/docs
-
-### PostgreSQL instead of SQLite
-
-```bash
-docker compose up -d db            # from the repository root
-# in backend/.env:
-# DATABASE_URL=postgresql+psycopg://medauth:medauth@localhost:5432/medauth
-alembic upgrade head
-```
 
 ### Import the original 100 records (optional)
 
@@ -99,6 +106,8 @@ python -m scripts.import_legacy
 | POST | `/api/v1/verify` | none, rate limited (30/min per IP) | Verify a scanned code |
 | POST | `/api/v1/batches` | `X-API-Key` header | Create a batch, download its QR codes as a ZIP |
 | GET | `/api/v1/batches/{id}/qrcodes` | `X-API-Key` header | Re-download a batch's QR codes |
+| GET | `/api/v1/batches` | `X-API-Key` header | List batches with scan counts (paginated: `limit`, `offset`) |
+| GET | `/api/v1/stats` | `X-API-Key` header | Dashboard totals, scans per day for the last 7 days, recent suspicious scans |
 
 Verify a code:
 
@@ -164,8 +173,15 @@ cd backend
 python -m pytest
 ```
 
-GitHub Actions (`.github/workflows/backend-ci.yml`) runs the tests on Python 3.10 and 3.12 for every push and pull request,
-and checks that the migrations apply (and roll back) on a real PostgreSQL server.
+By default the tests use a fast in-memory database. To run the very same tests on PostgreSQL, create an empty
+database with `test` in its name (its tables are dropped before and after every test) and set:
+
+```bash
+TEST_DATABASE_URL=postgresql+psycopg://medauth:medauth@localhost:5432/medauth_test
+```
+
+GitHub Actions (`.github/workflows/backend-ci.yml`) runs the tests on Python 3.10 and 3.12 for every push and pull request.
+A second job starts a real PostgreSQL server, applies (and rolls back) the migrations, and runs the whole test suite against it.
 
 ## Security notes
 
@@ -180,6 +196,7 @@ and checks that the migrations apply (and roll back) on a real PostgreSQL server
 - [x] Backend redesign: one database, versioned API, suspicious-scan detection, batch generation
 - [x] Tests and CI
 - [ ] Frontend redesign (verification app)
+- [x] Admin API for the console: batch list and dashboard stats
 - [ ] Web admin page to replace the old Tkinter batch generator
 - [ ] Deployment guide
 

@@ -1,7 +1,7 @@
 import logging
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -9,9 +9,10 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import get_db
 from app.models import Batch, Product
-from app.schemas import BatchCreate
+from app.schemas import BatchCreate, BatchPage
 from app.security import require_admin_key
 from app.services.batches import BatchExistsError, build_qr_zip, create_batch
+from app.services.reports import list_batches
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/batches", tags=["batches"], dependencies=[Depends(require_admin_key)])
@@ -29,6 +30,16 @@ def _zip_response(content: bytes, batch_id: int, batch_no: str, count: int, stat
             "X-Product-Count": str(count),
         },
     )
+
+
+@router.get("", response_model=BatchPage)
+def list_batches_endpoint(
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+):
+    """Newest batches first, with scan counts. Paginated."""
+    return list_batches(db, limit, offset)
 
 
 @router.post("", status_code=201)

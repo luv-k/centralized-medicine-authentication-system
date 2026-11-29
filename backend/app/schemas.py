@@ -46,3 +46,56 @@ class BatchCreate(BaseModel):
         if self.expires_on <= self.manufactured_on:
             raise ValueError("expires_on must be later than manufactured_on")
         return self
+
+
+# ---- admin: batch list and dashboard stats (Phase 7A)
+
+class BatchSummary(BaseModel):
+    id: int
+    batch_no: str
+    manufacturer_name: str
+    manufacturer_license_no: str
+    manufactured_on: date
+    expires_on: date
+    colour: str | None
+    created_at: datetime
+    product_count: int
+    scanned_count: int       # packs scanned at least once
+    suspicious_count: int    # packs with at least one suspicious scan
+
+
+class BatchPage(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    items: list[BatchSummary]
+
+
+class StatsTotals(BaseModel):
+    manufacturers: int
+    batches: int
+    products: int
+    scanned_products: int
+    scans: int
+
+
+class DailyScans(BaseModel):
+    date: date               # UTC day
+    genuine: int = 0
+    expired: int = 0
+    suspicious: int = 0
+    unknown: int = 0
+
+
+class SuspiciousScan(BaseModel):
+    scanned_at: datetime
+    serial: str
+    batch_no: str
+    scan_count: int          # the pack's total scans so far
+
+
+class StatsResponse(BaseModel):
+    totals: StatsTotals
+    scans_last_24h: int
+    daily: list[DailyScans]  # last 7 UTC days, oldest first, zero-filled
+    recent_suspicious: list[SuspiciousScan]

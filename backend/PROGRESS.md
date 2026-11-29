@@ -3,8 +3,8 @@
 Centralized Medicine Authentication System, backend redesign.
 Keep this file inside `backend/`. It is updated at the end of every phase. Replace the whole file each time.
 
-**Last updated:** 2026-11-28
-**Current position:** Backend complete and confirmed on your machine. It runs on PostgreSQL hosted on Neon, with your 100 records loaded, and all **36 tests pass**. Next: Phase 7 (frontend redesign).
+**Last updated:** 2026-11-29
+**Current position:** Backend complete and confirmed on your machine: **47 tests pass**, running on PostgreSQL (Neon). The public verification frontend (scanner, camera, photo, pasted code) is built and works against it. Step 7A (batch list and stats endpoints) is done. Next: 7D, the admin console in the frontend.
 
 ---
 
@@ -34,7 +34,10 @@ The original backend had these problems:
 | 5 | Batch generation: `POST /api/v1/batches`, QR codes as ZIP, one transaction | Done |
 | 6 | Quality: README, CI, cleanup, proxy-aware client IP | Done (pushing to GitHub and checking the Actions tab is still yours) |
 | 6.1 | **Database switch:** PostgreSQL becomes the real default, SQLite only for tests | Done, running on Neon |
-| 7+ | Frontend redesign and admin UI | Next |
+| 7A | Admin endpoints: `GET /api/v1/batches` (list) and `GET /api/v1/stats` (dashboard) | Done |
+| 7B, 7C | Frontend foundation and public verification app | Done, built separately and working with the backend |
+| 7D | Admin console in the frontend: create batch, download ZIP, batches list, dashboard | Next (needs 7A) |
+| 7E, 7F | Frontend tests and CI, deployment for phone testing | After 7D |
 
 ---
 
@@ -108,6 +111,15 @@ Why: the goal was a scalable database instead of SQLite. PostgreSQL was chosen i
 - Confirmed on your machine: `alembic upgrade head`, `scripts.import_legacy` (100 records), `COUNT(*)` in Neon's SQL editor, a verified code in `/docs`, the scan appearing in `scan_logs`, and `pytest` with 36 passed.
 - Your old SQLite file (`data/medauth.db`) is not migrated. It only holds the 100 imported records (re-imported with one command) plus test batches you made while trying things.
 
+### Phase 7A: admin endpoints
+Why: the admin console that replaces the Tkinter app needs a list of batches and dashboard numbers, and the backend had neither.
+- `GET /api/v1/batches?limit=20&offset=0` (admin key): newest batches first. Returns `{total, limit, offset, items}`. Each item has the batch and manufacturer details plus `product_count`, `scanned_count` (packs scanned at least once) and `suspicious_count` (packs with at least one suspicious scan). `limit` is 1 to 100, `offset` is 0 or more, anything else is a `422`. Counts are only computed for the batches on the requested page.
+- `GET /api/v1/stats` (admin key): `totals` (manufacturers, batches, products, scanned products, scans), `scans_last_24h`, `daily` (the last 7 UTC days, oldest first, zero-filled, with genuine, expired, suspicious and unknown counts) and `recent_suspicious` (the 20 latest suspicious scans with serial, batch number and the pack's scan count).
+- New files: `services/reports.py` (the queries), `routers/stats.py`. Changed: `schemas.py`, `routers/batches.py`, `main.py`.
+- Days are grouped by UTC day even when the database server uses another timezone. Verified on PostgreSQL with the server set to `Asia/Kolkata`.
+- 10 new tests (47 in total, counting `test_cors.py` from the frontend work). Verified in the build environment on in-memory SQLite and on a real PostgreSQL server.
+- Not done on purpose: the optional `PUBLIC_VERIFY_URL` (QR codes that carry a link instead of the bare hash). QR content stays the hash.
+
 ---
 
 ## 4. Current API
@@ -118,6 +130,8 @@ Why: the goal was a scalable database instead of SQLite. PostgreSQL was chosen i
 | POST | `/api/v1/verify` | none, rate limited | Verify a scanned hash |
 | POST | `/api/v1/batches` | `X-API-Key` | Create a batch, download QR ZIP |
 | GET | `/api/v1/batches/{id}/qrcodes` | `X-API-Key` | Re-download a batch's QR ZIP |
+| GET | `/api/v1/batches` | `X-API-Key` | List batches with scan counts (paginated) |
+| GET | `/api/v1/stats` | `X-API-Key` | Dashboard totals, last 7 days, recent suspicious scans |
 
 `/api/v1/verify` request:
 
@@ -185,12 +199,14 @@ Response: `201` with `application/zip`. Headers: `Content-Disposition`, `X-Batch
         health.py
         verify.py
         batches.py
+        stats.py          (7A)
       services/
         hashing.py        serial + HMAC signing
         qr.py             QR image rendering (PNG bytes)
         verification.py   verify logic, suspicious rule, scan logging
         batches.py        create batch, build QR ZIP
         rate_limit.py     in-memory limiter, client IP
+        reports.py        batch list and dashboard queries
     alembic/              migrations (0001_initial_schema)
     alembic.ini
     data/                 only used if you choose SQLite by hand (git-ignored)
@@ -206,13 +222,15 @@ Response: `201` with `application/zip`. Headers: `Content-Disposition`, `X-Batch
       test_security.py          4 tests
       test_batches.py          13 tests
       test_client_ip.py         3 tests
+      test_reports.py          10 tests (7A)
+      test_cors.py              1 test (added while building the frontend)
     requirements.txt
     pytest.ini
     .env.example
     PROGRESS.md           this file
 ```
 
-Expected total: **36 tests**.
+Expected total: **47 tests**.
 
 ---
 
@@ -227,9 +245,10 @@ Expected total: **36 tests**.
 | `test_default_key_refused_in_production` got 401 instead of 503 | The test read your real `.env`, which has a real `ADMIN_API_KEY`. The code was right, the test was not isolated | Test now sets `ADMIN_API_KEY=change-me-too` explicitly |
 | Server still ran on SQLite after we chose PostgreSQL | Default `DATABASE_URL` and the setup instructions were still SQLite | Phase 6.1: PostgreSQL is now the default and SQLite is tests-only |
 | `ModuleNotFoundError: psycopg2` on `alembic upgrade head` | `DATABASE_URL` in `.env` started with `postgresql://`, which selects the psycopg2 driver we did not install | Start the URL with `postgresql+psycopg://`. Now automatic: `config.py` rewrites the prefix |
+| `test_cors.py` failed after 7A: `Retry-After` not in exposed headers | While building the frontend, `Retry-After` was added to the CORS exposed headers so the browser app can read the countdown on a `429`. My full replacement of `main.py` for 7A overwrote that edit. The test caught it | Added `Retry-After` back to `expose_headers` in `main.py`. Lesson: before replacing a file wholesale, check whether another chat or you changed it since |
 | No Authorize button in `/docs` | The key is a plain header parameter, not a registered security scheme | Documented: fill the `x-api-key` field on each admin endpoint |
 
-Lessons: tests must not depend on the contents of `.env`, and file names must be checked after pasting.
+Lessons: tests must not depend on the contents of `.env`, file names must be checked after pasting, and when more than one chat edits the backend, tell each chat what the others changed before it replaces a file.
 
 ---
 
@@ -277,20 +296,22 @@ Settings in `.env`: `APP_ENV`, `DATABASE_URL`, `HMAC_SECRET`, `ADMIN_API_KEY`, `
 
 ## 8. Where we are now and what comes next
 
-**Just done:** Phases 5, 6 and 6.1 confirmed on your machine. The backend is finished: one PostgreSQL database on Neon, versioned API, suspicious-scan detection, admin-protected batch generation, tests, CI and a README.
+**Just done:** Step 7A confirmed on your machine (47 passed). The backend now has everything the admin console needs: the batch list, the dashboard stats, batch creation with the QR ZIP, and the ZIP re-download.
 
-**Still yours (not blocking Phase 7):**
-- [ ] Place the new `README.md` at the repo root and `.github/workflows/backend-ci.yml` at the repo root
+**Still yours:**
+- [ ] Your GitHub copy is behind. The branch you pushed earlier does not have 7A, the CORS test, the `psycopg` URL fix, or your new frontend. Sync it again after 7D (copy the project into the clone, check `git status` for `.env`, `.db` and `.venv`, commit, push)
+- [ ] Merge the first pull request once the Actions tab is green (`tests` on Python 3.10 and 3.12, and `postgres`)
 - [ ] Delete the empty `backend/data/qr_output/` folder
 - [ ] Optional: delete `legacy/` once you are happy
-- [ ] Push to GitHub (`git checkout -b backend-redesign`, check `git status` shows no `.env`, `.db` or `.venv`, then add, commit, push) and check the Actions tab shows green jobs
 
-**Next: Phase 7 (Frontend redesign)**
-- [ ] Decide the visual direction and screens (verify page, result states for genuine / expired / suspicious / unknown)
-- [ ] Rebuild the verification app against the new `/api/v1/verify` response
-- [ ] Replace the hardcoded API address with an environment variable
-- [ ] Web admin page to create batches and download the QR ZIP, replacing the Tkinter app
-- [ ] Update the README and this file when done
+**Next: 7D (admin console, replaces the Tkinter app)** in the frontend, under `/admin`:
+- [ ] Sign in by pasting the admin key (kept in `sessionStorage`, Sign out clears it), verified with `GET /api/v1/stats`
+- [ ] Create batch form with the same validation as the backend (quantity 1 to 5000, expiry after manufacture date), progress state, no double submit, ZIP download using the response headers
+- [ ] Error handling for `401`, `409`, `422`, `503`
+- [ ] Batches list with scanned and suspicious counts, pagination, and "Download QR codes again"
+- [ ] Dashboard: totals, scans per day for the last 7 days, recent suspicious scans
+
+**After that:** 7E (frontend tests and CI, manual test on a real Android phone and iPhone) and 7F (deployment over HTTPS for real phone testing, `APP_ENV=production`, real secrets, `CORS_ORIGINS` and `BEHIND_PROXY` set for the hosted setup).
 
 ---
 
@@ -309,3 +330,7 @@ Settings in `.env`: `APP_ENV`, `DATABASE_URL`, `HMAC_SECRET`, `ADMIN_API_KEY`, `
 | 2026-11-28 | Phase 6.1: PostgreSQL is now the default database, connection pooling, tests and CI run on PostgreSQL |
 | 2026-11-28 | Fix: `postgresql://` URLs are rewritten to the psycopg driver automatically |
 | 2026-11-28 | Phases 5, 6 and 6.1 confirmed on your machine: running on Neon, 36 tests pass. Backend complete |
+| 2026-11-29 | Public verification frontend (7B, 7C) built separately and working with the backend |
+| 2026-11-29 | 7A: batch list and stats endpoints for the admin console |
+| 2026-11-29 | Fix: `Retry-After` restored in the CORS exposed headers (47 tests) |
+| 2026-11-29 | 7A confirmed on your machine: 47 tests pass. Backend ready for the admin console |
