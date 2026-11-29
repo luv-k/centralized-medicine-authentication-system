@@ -7,7 +7,7 @@ contains "test" (its tables are dropped before and after every test):
     TEST_DATABASE_URL=postgresql+psycopg://medauth:medauth@localhost:5432/medauth_test
 """
 import os
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -56,15 +56,19 @@ def session(engine):
 def client(engine):
     Session = sessionmaker(bind=engine)
 
+    # The server judges expiry against the UTC date, so the fixture must too.
+    # (date.today() is the LOCAL date and broke these tests between 00:00 and 05:30 IST.)
+    today = datetime.now(timezone.utc).date()
+
     with Session() as s:
         m = Manufacturer(name="Test Pharma", license_no="LIC-1")
         s.add(m); s.flush()
         ok = Batch(manufacturer_id=m.id, batch_no="B1", colour="Red",
-                   manufactured_on=date.today() - timedelta(days=30),
-                   expires_on=date.today() + timedelta(days=365))
+                   manufactured_on=today - timedelta(days=30),
+                   expires_on=today + timedelta(days=365))
         old = Batch(manufacturer_id=m.id, batch_no="B0", colour="Blue",
-                    manufactured_on=date.today() - timedelta(days=800),
-                    expires_on=date.today() - timedelta(days=1))
+                    manufactured_on=today - timedelta(days=800),
+                    expires_on=today - timedelta(days=1))
         s.add_all([ok, old]); s.flush()
         s.add_all([Product(batch_id=ok.id, serial="S-OK", hash=GOOD_HASH),
                    Product(batch_id=old.id, serial="S-OLD", hash=EXPIRED_HASH)])
